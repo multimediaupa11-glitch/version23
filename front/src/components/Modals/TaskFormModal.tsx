@@ -1,31 +1,70 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Calendar, User, Flag, Tag } from 'lucide-react';
-import { mockInterns, mockProjects } from '../../data/mockData';
+import { useAuth } from '../../contexts/AuthContext';
+import { projectService, ProjectDTO } from '../../services/projectService';
+import { encadreurService } from '../../services/encadreurService';
+import { internService, InternDTO } from '../../services/internService';
+import { CreateTaskRequest } from '../../services/taskService';
 
 interface TaskFormModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (taskData: any) => void;
-  projectId?: string;
+  onSubmit: (taskData: CreateTaskRequest) => void;
+  projectId?: number | null;
+  userRole?: string;
 }
 
-export default function TaskFormModal({ isOpen, onClose, onSubmit, projectId }: TaskFormModalProps) {
+export default function TaskFormModal({ isOpen, onClose, onSubmit, projectId, userRole }: TaskFormModalProps) {
+  const { authUser } = useAuth();
   const [formData, setFormData] = useState({
     title: '',
     description: '',
-    assignedTo: '',
-    projectId: projectId || '',
-    priority: 'medium',
+    assignedTo: 0,
+    projectId: projectId || 0,
+    priority: 'MEDIUM' as 'LOW' | 'MEDIUM' | 'HIGH',
     dueDate: '',
-    labels: [] as string[]
+    status: 'TODO' as 'TODO' | 'IN_PROGRESS' | 'DONE'
   });
 
-  const [newLabel, setNewLabel] = useState('');
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [projects, setProjects] = useState<ProjectDTO[]>([]);
+  const [interns, setInterns] = useState<InternDTO[]>([]);
+
+  const isEncadreur = userRole === 'ENCADREUR';
+  const userId = authUser?.profile?.userID;
+
+  useEffect(() => {
+    const loadData = async () => {
+      if (!isOpen || !userId) return;
+
+      try {
+        if (isEncadreur) {
+          const encadreurData = await encadreurService.getEncadreurByUserId(userId);
+          const encadreurProjects = await projectService.getAllProjects({ encadreurId: encadreurData.id });
+          setProjects(encadreurProjects);
+
+          const encadreurInterns = await encadreurService.getEncadreurInterns(encadreurData.id);
+          setInterns(encadreurInterns);
+        }
+      } catch (error) {
+        console.error('Erreur lors du chargement des données:', error);
+        setError('Erreur lors du chargement des données');
+      }
+    };
+
+    loadData();
+  }, [isOpen, userId, isEncadreur]);
+
+  useEffect(() => {
+    if (projectId) {
+      setFormData(prev => ({ ...prev, projectId }));
+    }
+  }, [projectId]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
@@ -41,35 +80,42 @@ export default function TaskFormModal({ isOpen, onClose, onSubmit, projectId }: 
       setError('Veuillez sélectionner un projet');
       return;
     }
+    if (!formData.dueDate) {
+      setError('Veuillez sélectionner une date d\'échéance');
+      return;
+    }
 
-    onSubmit(formData);
-    setFormData({
-      title: '',
-      description: '',
-      assignedTo: '',
-      projectId: projectId || '',
-      priority: 'medium',
-      dueDate: '',
-      labels: []
-    });
-  };
+    setLoading(true);
+    try {
+      const taskRequest: CreateTaskRequest = {
+        title: formData.title,
+        description: formData.description,
+        projectId: formData.projectId,
+        assignedTo: formData.assignedTo,
+        status: formData.status,
+        priority: formData.priority,
+        dueDate: formData.dueDate
+      };
 
-  const addLabel = () => {
-    if (newLabel && !formData.labels.includes(newLabel)) {
-      setFormData(prev => ({
-        ...prev,
-        labels: [...prev.labels, newLabel]
-      }));
-      setNewLabel('');
+      await onSubmit(taskRequest);
+
+      setFormData({
+        title: '',
+        description: '',
+        assignedTo: 0,
+        projectId: projectId || 0,
+        priority: 'MEDIUM',
+        dueDate: '',
+        status: 'TODO'
+      });
+      onClose();
+    } catch (error: any) {
+      setError(error.message || 'Erreur lors de la création de la tâche');
+    } finally {
+      setLoading(false);
     }
   };
 
-  const removeLabel = (labelToRemove: string) => {
-    setFormData(prev => ({
-      ...prev,
-      labels: prev.labels.filter(label => label !== labelToRemove)
-    }));
-  };
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
@@ -121,12 +167,14 @@ export default function TaskFormModal({ isOpen, onClose, onSubmit, projectId }: 
               </label>
               <select
                 value={formData.assignedTo}
-                onChange={(e) => setFormData(prev => ({ ...prev, assignedTo: e.target.value }))}
+                onChange={(e) => setFormData(prev => ({ ...prev, assignedTo: Number(e.target.value) }))}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
               >
                 <option value="">Sélectionner un stagiaire</option>
-                {mockInterns.map(intern => (
-                  <option key={intern.id} value={intern.id}>{intern.name}</option>
+                {interns.map(intern => (
+                  <option key={intern.id} value={intern.id}>
+                    {intern.firstName} {intern.lastName}
+                  </option>
                 ))}
               </select>
             </div>
@@ -137,11 +185,12 @@ export default function TaskFormModal({ isOpen, onClose, onSubmit, projectId }: 
               </label>
               <select
                 value={formData.projectId}
-                onChange={(e) => setFormData(prev => ({ ...prev, projectId: e.target.value }))}
+                onChange={(e) => setFormData(prev => ({ ...prev, projectId: Number(e.target.value) }))}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
+                disabled={!!projectId}
               >
                 <option value="">Sélectionner un projet</option>
-                {mockProjects.map(project => (
+                {projects.map(project => (
                   <option key={project.id} value={project.id}>{project.title}</option>
                 ))}
               </select>
@@ -159,9 +208,9 @@ export default function TaskFormModal({ isOpen, onClose, onSubmit, projectId }: 
                 onChange={(e) => setFormData(prev => ({ ...prev, priority: e.target.value }))}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
               >
-                <option value="low">Faible</option>
-                <option value="medium">Moyenne</option>
-                <option value="high">Élevée</option>
+                <option value="LOW">Faible</option>
+                <option value="MEDIUM">Moyenne</option>
+                <option value="HIGH">Élevée</option>
               </select>
             </div>
 
@@ -179,43 +228,6 @@ export default function TaskFormModal({ isOpen, onClose, onSubmit, projectId }: 
             </div>
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-              <Tag className="h-4 w-4 inline mr-1" />
-              Labels
-            </label>
-            <div className="flex space-x-2 mb-2">
-              <input
-                type="text"
-                value={newLabel}
-                onChange={(e) => setNewLabel(e.target.value)}
-                placeholder="Ajouter un label"
-                className="flex-1 px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-orange-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
-                onKeyPress={(e) => e.key === 'Enter' && (e.preventDefault(), addLabel())}
-              />
-              <button
-                type="button"
-                onClick={addLabel}
-                className="px-4 py-2 bg-orange-500 text-white rounded-lg hover:bg-orange-600 transition-colors"
-              >
-                Ajouter
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {formData.labels.map((label, index) => (
-                <span key={index} className="px-3 py-1 bg-orange-100 dark:bg-orange-900/50 text-orange-800 dark:text-orange-200 text-sm rounded-full flex items-center space-x-1">
-                  <span>{label}</span>
-                  <button
-                    type="button"
-                    onClick={() => removeLabel(label)}
-                    className="text-orange-600 dark:text-orange-400 hover:text-orange-800 dark:hover:text-orange-200"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          </div>
 
           {error && (
             <div className="p-4 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
@@ -233,9 +245,10 @@ export default function TaskFormModal({ isOpen, onClose, onSubmit, projectId }: 
             </button>
             <button
               type="submit"
-              className="px-4 py-2 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-lg hover:from-orange-600 hover:to-red-600 transition-all duration-200"
+              disabled={loading}
+              className="px-4 py-2 bg-gradient-to-r from-orange-500 to-red-500 text-white rounded-lg hover:from-orange-600 hover:to-red-600 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Créer la Tâche
+              {loading ? 'Création...' : 'Créer la Tâche'}
             </button>
           </div>
         </form>

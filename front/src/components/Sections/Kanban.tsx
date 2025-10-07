@@ -226,7 +226,7 @@ export default function Kanban() {
           
           {showProjectDropdown && (
             <div className="absolute right-0 mt-2 w-64 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-10">
-              {mockProjects.map(project => (
+              {projects.map(project => (
                 <button
                   key={project.id}
                   onClick={() => {
@@ -237,7 +237,7 @@ export default function Kanban() {
                 >
                   <div className="font-medium text-gray-900 dark:text-white">{project.title}</div>
                   <div className="text-sm text-gray-500 dark:text-gray-400">
-                    {project.assignedInterns.length} stagiaires • {project.completion}% complété
+                    {project.progress}% complété
                   </div>
                 </button>
               ))}
@@ -252,8 +252,7 @@ export default function Kanban() {
             <div>
               <h3 className="text-lg font-semibold text-gray-900 dark:text-white">{selectedProjectData.title}</h3>
               <p className="text-gray-600 dark:text-gray-300 mt-1">
-                {selectedProjectData.assignedInterns.length} stagiaires assignés •
-                Échéance: {new Date(selectedProjectData.dueDate).toLocaleDateString('fr-FR')}
+                Échéance: {new Date(selectedProjectData.endDate).toLocaleDateString('fr-FR')}
               </p>
             </div>
             <div className="text-right">
@@ -274,8 +273,7 @@ export default function Kanban() {
             <div className="flex items-center justify-between mt-2 text-xs text-gray-600 dark:text-gray-400">
               <span>Terminé: {doneTasks.length}</span>
               <span>En cours: {inProgressTasks.length}</span>
-              <span>En attente: {todoTasks.length}</span>
-              <span>Bug: {bugTasks.length}</span>
+              <span>À faire: {todoTasks.length}</span>
             </div>
           </div>
         </div>

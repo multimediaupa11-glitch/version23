@@ -1,34 +1,106 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Calendar, Users, Flag } from 'lucide-react';
-import { mockInterns } from '../../data/mockData';
+import { useAuth } from '../../contexts/AuthContext';
+import { encadreurService } from '../../services/encadreurService';
+import { internService, InternDTO } from '../../services/internService';
+import { projectService, CreateProjectRequest } from '../../services/projectService';
 
 interface ProjectFormProps {
   onClose: () => void;
   onSubmit: (projectData: any) => void;
+  onSuccess?: () => void;
 }
 
-export default function ProjectForm({ onClose, onSubmit }: ProjectFormProps) {
+export default function ProjectForm({ onClose, onSubmit, onSuccess }: ProjectFormProps) {
+  const { authUser } = useAuth();
   const [formData, setFormData] = useState({
     title: '',
     description: '',
-    dueDate: '',
-    priority: 'medium',
-    assignedInterns: [] as string[]
+    startDate: '',
+    endDate: '',
+    department: '',
+    encadreurId: 0,
+    assignedInterns: [] as number[]
   });
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [encadreurs, setEncadreurs] = useState<any[]>([]);
+  const [interns, setInterns] = useState<InternDTO[]>([]);
+  const [encadreurIdFromContext, setEncadreurIdFromContext] = useState<number | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const isAdmin = authUser?.role === 'ADMIN';
+  const isEncadreur = authUser?.role === 'ENCADREUR';
+
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        if (isAdmin) {
+          const allEncadreurs = await encadreurService.getAllEncadreurs();
+          setEncadreurs(allEncadreurs);
+        } else if (isEncadreur && authUser?.profile?.userID) {
+          const encadreurData = await encadreurService.getEncadreurByUserId(authUser.profile.userID);
+          setEncadreurIdFromContext(encadreurData.id);
+          setFormData(prev => ({ ...prev, encadreurId: encadreurData.id }));
+
+          const encadreurInterns = await encadreurService.getEncadreurInterns(encadreurData.id);
+          setInterns(encadreurInterns);
+        }
+      } catch (error) {
+        console.error('Erreur lors du chargement des données:', error);
+        setError('Erreur lors du chargement des données');
+      }
+    };
+
+    loadData();
+  }, [isAdmin, isEncadreur, authUser]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
-    if (!formData.title || !formData.description || !formData.dueDate) {
+    if (!formData.title || !formData.description || !formData.startDate || !formData.endDate) {
       setError('Veuillez remplir tous les champs obligatoires');
       return;
     }
-    onSubmit(formData);
+
+    if (isAdmin && !formData.encadreurId) {
+      setError('Veuillez sélectionner un encadreur');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const projectRequest: CreateProjectRequest = {
+        title: formData.title,
+        description: formData.description,
+        encadreurId: isAdmin ? formData.encadreurId : encadreurIdFromContext!,
+        startDate: formData.startDate,
+        endDate: formData.endDate,
+        status: 'PLANNING',
+        progress: 0,
+        department: formData.department || authUser?.profile?.firstName || 'General'
+      };
+
+      const createdProject = await projectService.createProject(projectRequest);
+
+      if (formData.assignedInterns.length > 0) {
+        await projectService.assignInterns(createdProject.id, {
+          internIds: formData.assignedInterns
+        });
+      }
+
+      onSubmit(createdProject);
+      if (onSuccess) onSuccess();
+      onClose();
+    } catch (error: any) {
+      console.error('Erreur lors de la création du projet:', error);
+      setError(error.message || 'Erreur lors de la création du projet');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleInternToggle = (internId: string) => {
+  const handleInternToggle = (internId: number) => {
     setFormData(prev => ({
       ...prev,
       assignedInterns: prev.assignedInterns.includes(internId)
@@ -79,61 +151,90 @@ export default function ProjectForm({ onClose, onSubmit }: ProjectFormProps) {
             />
           </div>
 
+          {isAdmin && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Encadreur *
+              </label>
+              <select
+                value={formData.encadreurId}
+                onChange={(e) => setFormData(prev => ({ ...prev, encadreurId: Number(e.target.value) }))}
+                className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
+              >
+                <option value="">Sélectionner un encadreur</option>
+                {encadreurs.map(enc => (
+                  <option key={enc.id} value={enc.id}>
+                    {enc.prenom} {enc.nom}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 <Calendar className="h-4 w-4 inline mr-1" />
-                Date d'échéance *
+                Date de début *
               </label>
               <input
                 type="date"
-                value={formData.dueDate}
-                onChange={(e) => setFormData(prev => ({ ...prev, dueDate: e.target.value }))}
+                value={formData.startDate}
+                onChange={(e) => setFormData(prev => ({ ...prev, startDate: e.target.value }))}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
               />
             </div>
 
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                <Flag className="h-4 w-4 inline mr-1" />
-                Priorité
+                <Calendar className="h-4 w-4 inline mr-1" />
+                Date de fin *
               </label>
-              <select
-                value={formData.priority}
-                onChange={(e) => setFormData(prev => ({ ...prev, priority: e.target.value }))}
+              <input
+                type="date"
+                value={formData.endDate}
+                onChange={(e) => setFormData(prev => ({ ...prev, endDate: e.target.value }))}
                 className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
-              >
-                <option value="low">Faible</option>
-                <option value="medium">Moyenne</option>
-                <option value="high">Élevée</option>
-              </select>
+              />
             </div>
           </div>
 
           <div>
             <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-              <Users className="h-4 w-4 inline mr-1" />
-              Assigner des stagiaires
+              Département
             </label>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-40 overflow-y-auto border border-gray-300 dark:border-gray-600 rounded-lg p-3">
-              {mockInterns.map(intern => (
-                <label key={intern.id} className="flex items-center space-x-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formData.assignedInterns.includes(intern.id)}
-                    onChange={() => handleInternToggle(intern.id)}
-                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  <img
-                    src={intern.avatar}
-                    alt={intern.name}
-                    className="h-6 w-6 rounded-full object-cover"
-                  />
-                  <span className="text-sm text-gray-700 dark:text-gray-300">{intern.name}</span>
-                </label>
-              ))}
-            </div>
+            <input
+              type="text"
+              value={formData.department}
+              onChange={(e) => setFormData(prev => ({ ...prev, department: e.target.value }))}
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white dark:bg-gray-700 text-gray-900 dark:text-white"
+              placeholder="Ex: Informatique"
+            />
           </div>
+
+          {isEncadreur && interns.length > 0 && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                <Users className="h-4 w-4 inline mr-1" />
+                Assigner des stagiaires
+              </label>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-40 overflow-y-auto border border-gray-300 dark:border-gray-600 rounded-lg p-3">
+                {interns.map(intern => (
+                  <label key={intern.id} className="flex items-center space-x-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.assignedInterns.includes(intern.id)}
+                      onChange={() => handleInternToggle(intern.id)}
+                      className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="text-sm text-gray-700 dark:text-gray-300">
+                      {intern.firstName} {intern.lastName}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
 
           {error && (
             <div className="p-4 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
@@ -151,9 +252,10 @@ export default function ProjectForm({ onClose, onSubmit }: ProjectFormProps) {
             </button>
             <button
               type="submit"
-              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+              disabled={loading}
+              className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Créer le Projet
+              {loading ? 'Création...' : 'Créer le Projet'}
             </button>
           </div>
         </form>

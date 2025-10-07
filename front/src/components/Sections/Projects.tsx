@@ -1,50 +1,74 @@
 import React from 'react';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { FolderOpen, Plus, Calendar, Users } from 'lucide-react';
-import { mockProjects, mockInterns, mockUsers } from '../../data/mockData';
 import { useAuth } from '../../contexts/AuthContext';
 import ProjectForm from './ProjectForm';
 import ProjectDetailModal from '../Modals/ProjectDetailModal';
+import { projectService, ProjectDTO } from '../../services/projectService';
+import { encadreurService } from '../../services/encadreurService';
+import { internService, InternDTO } from '../../services/internService';
 
 export default function Projects() {
   const { authUser } = useAuth();
   const [showForm, setShowForm] = useState(false);
-  const [selectedProject, setSelectedProject] = useState(null);
+  const [selectedProject, setSelectedProject] = useState<ProjectDTO | null>(null);
   const [showProjectDetail, setShowProjectDetail] = useState(false);
+  const [projects, setProjects] = useState<ProjectDTO[]>([]);
+  const [interns, setInterns] = useState<InternDTO[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
-  const userRole = authUser?.role || 'stagiaire';
-  const currentUser = mockUsers.find(u => u.profile.email === authUser?.profile.email);
+  const userRole = authUser?.role || 'STAGIAIRE';
+  const userId = authUser?.profile?.userID;
 
-  const getFilteredProjects = () => {
-    if (userRole === 'responsable_rh') {
-      return mockProjects;
-    }
+  useEffect(() => {
+    const loadProjects = async () => {
+      if (!userId) return;
 
-    if (userRole === 'encadreur') {
-      return mockProjects.filter(project =>
-        project.assignedInterns.some(internId => currentUser?.stagiaires?.includes(internId))
-      );
-    }
+      setLoading(true);
+      try {
+        let fetchedProjects: ProjectDTO[] = [];
 
-    if (userRole === 'stagiaire') {
-      return mockProjects.filter(project =>
-        project.assignedInterns.includes(currentUser?.id || '')
-      );
-    }
+        if (userRole === 'ADMIN') {
+          fetchedProjects = await projectService.getAllProjects();
+        } else if (userRole === 'ENCADREUR') {
+          const encadreurData = await encadreurService.getEncadreurByUserId(userId);
+          fetchedProjects = await projectService.getAllProjects({ encadreurId: encadreurData.id });
+        } else if (userRole === 'STAGIAIRE') {
+          const internData = await internService.getAllInterns();
+          const currentIntern = internData.find(i => i.userId === userId);
+          if (currentIntern) {
+            fetchedProjects = await projectService.getAllProjects({ stagiaireId: currentIntern.id });
+          }
+        }
 
-    return mockProjects;
-  };
+        setProjects(fetchedProjects);
 
-  const filteredProjects = getFilteredProjects();
+        const allInterns = await internService.getAllInterns();
+        setInterns(allInterns);
+      } catch (error: any) {
+        console.error('Erreur lors du chargement des projets:', error);
+        setError('Erreur lors du chargement des projets');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadProjects();
+  }, [userId, userRole]);
 
   const getStatusColor = (status: string) => {
     switch (status) {
-      case 'todo':
+      case 'PLANNING':
         return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
-      case 'in-progress':
+      case 'IN_PROGRESS':
         return 'bg-orange-100 text-orange-800 dark:bg-orange-900 dark:text-orange-200';
-      case 'done':
+      case 'COMPLETED':
         return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
+      case 'ON_HOLD':
+        return 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200';
+      case 'CANCELLED':
+        return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200';
       default:
         return 'bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200';
     }
@@ -52,20 +76,49 @@ export default function Projects() {
 
   const getStatusText = (status: string) => {
     switch (status) {
-      case 'todo':
-        return 'En attente';
-      case 'in-progress':
+      case 'PLANNING':
+        return 'En planification';
+      case 'IN_PROGRESS':
         return 'En cours';
-      case 'done':
+      case 'COMPLETED':
         return 'Terminé';
+      case 'ON_HOLD':
+        return 'En pause';
+      case 'CANCELLED':
+        return 'Annulé';
       default:
         return status;
     }
   };
 
-  const handleViewProject = (project: any) => {
+  const handleViewProject = (project: ProjectDTO) => {
     setSelectedProject(project);
     setShowProjectDetail(true);
+  };
+
+  const handleProjectCreated = () => {
+    const loadProjects = async () => {
+      if (!userId) return;
+      try {
+        let fetchedProjects: ProjectDTO[] = [];
+        if (userRole === 'ADMIN') {
+          fetchedProjects = await projectService.getAllProjects();
+        } else if (userRole === 'ENCADREUR') {
+          const encadreurData = await encadreurService.getEncadreurByUserId(userId);
+          fetchedProjects = await projectService.getAllProjects({ encadreurId: encadreurData.id });
+        } else if (userRole === 'STAGIAIRE') {
+          const internData = await internService.getAllInterns();
+          const currentIntern = internData.find(i => i.userId === userId);
+          if (currentIntern) {
+            fetchedProjects = await projectService.getAllProjects({ stagiaireId: currentIntern.id });
+          }
+        }
+        setProjects(fetchedProjects);
+      } catch (error: any) {
+        console.error('Erreur lors du rechargement des projets:', error);
+      }
+    };
+    loadProjects();
   };
 
   return (
@@ -75,7 +128,7 @@ export default function Projects() {
           <h2 className="text-2xl font-bold text-gray-900 dark:text-white">Projets</h2>
           <p className="text-gray-600 dark:text-gray-300 mt-1">Suivre et gérer les projets des stagiaires</p>
         </div>
-        {(userRole === 'responsable_rh' || userRole === 'encadreur') && (
+        {(userRole === 'ADMIN' || userRole === 'ENCADREUR') && (
           <button
             onClick={() => setShowForm(true)}
             className="bg-gradient-to-r from-orange-500 to-red-500 text-white px-6 py-2 rounded-lg hover:from-orange-600 hover:to-red-600 transition-all duration-200 flex items-center justify-center space-x-2 shadow-lg hover:shadow-xl transform hover:scale-105 w-full sm:w-auto"
@@ -88,12 +141,12 @@ export default function Projects() {
 
       {/* Project Form Modal */}
       {showForm && (
-        <ProjectForm 
+        <ProjectForm
           onClose={() => setShowForm(false)}
           onSubmit={(projectData: any) => {
             console.log('Nouveau projet créé:', projectData);
-            setShowForm(false);
           }}
+          onSuccess={handleProjectCreated}
         />
       )}
 
@@ -107,80 +160,77 @@ export default function Projects() {
         }}
       />
 
+      {/* Error Message */}
+      {error && (
+        <div className="p-4 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
+          <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
+        </div>
+      )}
+
+      {/* Loading State */}
+      {loading && (
+        <div className="text-center py-8">
+          <p className="text-gray-600 dark:text-gray-300">Chargement des projets...</p>
+        </div>
+      )}
+
       {/* Projects Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
-        {filteredProjects.map((project) => (
-          <div key={project.id} className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700 p-6 hover:shadow-md transition-shadow duration-200">
-            <div className="flex items-start justify-between mb-4">
-              <div className="flex items-center space-x-3">
-                <div className="bg-orange-100 dark:bg-orange-900 p-2 rounded-lg">
-                  <FolderOpen className="h-5 w-5 text-orange-600 dark:text-orange-400" />
-                </div>
-                <div>
-                  <h3 className="font-semibold text-gray-900 dark:text-white">{project.title}</h3>
-                  <span className={`inline-block px-2 py-1 rounded-full text-xs font-medium mt-1 ${getStatusColor(project.status)}`}>
-                    {getStatusText(project.status)}
-                  </span>
-                </div>
-              </div>
-            </div>
-            
-            <div className="space-y-4">
-              <div>
-                <div className="flex justify-between text-sm mb-2">
-                  <span className="text-gray-600 dark:text-gray-300">Progression</span>
-                  <span className="font-medium text-gray-900 dark:text-white">{project.completion}%</span>
-                </div>
-                <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                  <div 
-                    className="bg-orange-500 h-2 rounded-full transition-all duration-300"
-                    style={{ width: `${project.completion}%` }}
-                  />
-                </div>
-              </div>
-              
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2 text-sm text-gray-600 dark:text-gray-300">
-                  <Calendar className="h-4 w-4" />
-                  <span>Échéance: {new Date(project.dueDate).toLocaleDateString()}</span>
-                </div>
-                
-                <div className="flex items-center space-x-2">
-                  <Users className="h-4 w-4 text-gray-400 dark:text-gray-500" />
-                  <div className="flex -space-x-2">
-                    {project.assignedInterns.slice(0, 3).map((internId, index) => {
-                      const intern = mockInterns.find(i => i.id === internId);
-                      return intern ? (
-                        <img
-                          key={internId}
-                          src={intern.avatar}
-                          alt={intern.name}
-                          className="h-6 w-6 rounded-full border-2 border-white object-cover"
-                          title={intern.name}
-                        />
-                      ) : null;
-                    })}
-                    {project.assignedInterns.length > 3 && (
-                      <div className="h-6 w-6 rounded-full bg-gray-200 dark:bg-gray-600 border-2 border-white dark:border-gray-800 flex items-center justify-center">
-                        <span className="text-xs font-medium text-gray-600 dark:text-gray-300">
-                          +{project.assignedInterns.length - 3}
-                        </span>
-                      </div>
-                    )}
+      {!loading && projects.length === 0 && (
+        <div className="text-center py-8">
+          <p className="text-gray-600 dark:text-gray-300">Aucun projet trouvé</p>
+        </div>
+      )}
+
+      {!loading && projects.length > 0 && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
+          {projects.map((project) => (
+            <div key={project.id} className="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700 p-6 hover:shadow-md transition-shadow duration-200">
+              <div className="flex items-start justify-between mb-4">
+                <div className="flex items-center space-x-3">
+                  <div className="bg-orange-100 dark:bg-orange-900 p-2 rounded-lg">
+                    <FolderOpen className="h-5 w-5 text-orange-600 dark:text-orange-400" />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-gray-900 dark:text-white">{project.title}</h3>
+                    <span className={`inline-block px-2 py-1 rounded-full text-xs font-medium mt-1 ${getStatusColor(project.status)}`}>
+                      {getStatusText(project.status)}
+                    </span>
                   </div>
                 </div>
               </div>
+
+              <div className="space-y-4">
+                <div>
+                  <div className="flex justify-between text-sm mb-2">
+                    <span className="text-gray-600 dark:text-gray-300">Progression</span>
+                    <span className="font-medium text-gray-900 dark:text-white">{project.progress}%</span>
+                  </div>
+                  <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                    <div
+                      className="bg-orange-500 h-2 rounded-full transition-all duration-300"
+                      style={{ width: `${project.progress}%` }}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-2 text-sm text-gray-600 dark:text-gray-300">
+                    <Calendar className="h-4 w-4" />
+                    <span>Échéance: {new Date(project.endDate).toLocaleDateString()}</span>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => handleViewProject(project)}
+                className="w-full mt-4 text-orange-600 dark:text-orange-400 hover:text-orange-700 dark:hover:text-orange-300 font-medium text-sm transition-colors"
+              >
+                Voir le Projet →
+              </button>
             </div>
-            
-            <button 
-              onClick={() => handleViewProject(project)}
-              className="w-full mt-4 text-orange-600 dark:text-orange-400 hover:text-orange-700 dark:hover:text-orange-300 font-medium text-sm transition-colors"
-            >
-              Voir le Projet →
-            </button>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
